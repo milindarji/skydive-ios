@@ -28,6 +28,7 @@ jobs:
         run: apt-get update -qq && apt-get install -y --no-install-recommends python3 git
       - run: swift test
       - run: swift test --package-path Runtime
+      - run: bash Scripts/test-grok.sh
       - run: python3 Scripts/test-bootstrap.py
   ios-build:
     # Compile on GitHub's documented Xcode 27 preview image; no signing secrets.

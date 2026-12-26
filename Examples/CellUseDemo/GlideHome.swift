@@ -18,7 +18,12 @@ private struct ApprovalBrowser: UIViewControllerRepresentable {
 struct GlideHome: View {
     @State private var model = ProbeModel()
     @State private var account = GlideAccount()
+    @State private var grok = GrokAccount()
     @State private var live = GlideLive()
+    @State private var grokLive = GrokLive()
+    @State private var grokSetup = false
+    private var grokSession: Bool { grok.hasKey }
+    private var sessionActive: Bool { live.active || grokLive.active }
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
     private var canStart: Bool { returning || model.phoneReady }
@@ -42,6 +47,7 @@ struct GlideHome: View {
     private let blue = Color(red:0.14,green:0.35,blue:0.88)
     private var title: String {
         if reconnect != nil { return "Getting ready…" }
+        if grokLive.active { return grokLive.listening ? "Listening" : "Working" }
         if live.connected {
             if let issue = live.issue { return issue.title }
             if live.paused { return "Paused" }
@@ -58,31 +64,35 @@ struct GlideHome: View {
         }
         if live.active { return "Connecting…" }
         if account.busy { return account.code.isEmpty ? "Connecting…" : "Approve on OpenAI" }
-        if !account.signedIn { return "Talk to your iPhone" }
+        if !grokSession && !account.signedIn { return "Talk to your iPhone" }
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
     private var subtitle: String {
         if reconnect != nil { return "Keep your iPhone upright while Skydive connects." }
+        if grokLive.active || (!sessionActive && !grokLive.message.isEmpty) { return grokLive.message }
         if let issue = live.issue { return issue.hint }
         if live.active { return live.quietInput || live.paused ? live.message : live.note?.text ?? live.message }
         if account.busy {
             if account.code.isEmpty { return "Finish signing in with OpenAI." }
             return copied ? "Paste the code on OpenAI’s page and approve. Tap Done to return." : "Copy the code and open OpenAI in one tap."
         }
-        if !account.signedIn { return "Use your voice to navigate apps." }
+        if grokSession {
+            return canStart ? "Starting a session shares your screen and microphone with Grok." : "Set up screen sharing and touch control."
+        }
+        if !account.signedIn { return "Add a Grok API key, or connect ChatGPT in Settings." }
         return canStart ? "Starting a session shares your screen and microphone with OpenAI." : "Set up screen sharing and touch control."
     }
     private var actionTitle: String {
         if reconnect != nil { return "Cancel" }
-        if live.active { return "Stop session" }
+        if sessionActive { return "Stop session" }
         if account.busy { return "Cancel sign-in" }
-        if !account.signedIn { return "Connect ChatGPT" }
+        if !grokSession && !account.signedIn { return "Connect Grok" }
         return canStart ? "Start session" : "Set up phone control"
     }
 
     private func handleShortcut() {
         guard phase == .active, SkydiveLaunch.shared.consume() else { return }
-        guard !live.active, reconnect == nil, !account.busy, !setup, !authorize,
+        guard !sessionActive, reconnect == nil, !account.busy, !setup, !authorize, !grokSetup,
               !share, !inbox.presented, page == nil else { return }
         if settings {
             settings = false
@@ -94,14 +104,18 @@ struct GlideHome: View {
     }
 
     private func beginSharing() {
-        if !account.signedIn { usingCode = false; authorize = true }
+        if grokSession {
+            if !canStart { setup = true }
+            else if shareConsent { startSession() }
+            else { share = true }
+        } else if !account.signedIn { grokSetup = true }
         else if !canStart { setup = true }
         else if shareConsent { startSession() }
         else { share = true }
     }
 
     private func startSession() {
-        guard reconnect == nil, !live.active, account.signedIn else { return }
+        guard reconnect == nil, !sessionActive, grokSession || account.signedIn else { return }
         problem = ""
         let tap = ProcessInfo.processInfo.systemUptime
         reconnect = Task { @MainActor in
@@ -111,12 +125,18 @@ struct GlideHome: View {
                 let meter = Task { await account.usage() }
                 do { try await model.restorePhone() }
                 catch { meter.cancel(); throw error }
-                guard !Task.isCancelled, phase == .active, !model.backgrounded, account.signedIn else {
+                guard !Task.isCancelled, phase == .active, !model.backgrounded, grokSession || account.signedIn else {
                     meter.cancel()
                     if !model.closing { await model.stop() }
                     return
                 }
-                live.start(model,account,meter:meter,tappedAt:tap)
+                if grokSession {
+                    meter.cancel()
+                    grokLive.start(model, key: try grok.key())
+                    if !grokLive.active { problem = grokLive.message }
+                } else {
+                    live.start(model,account,meter:meter,tappedAt:tap)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 switch error as? GlideReconnectError {
@@ -155,15 +175,15 @@ struct GlideHome: View {
                         Button { settings = true } label: {
                             Image(systemName:"gearshape").font(.title3).padding(12)
                         }.accessibilityLabel("Settings")
-                        .padding(.top,14).disabled(live.active || account.busy || reconnect != nil)
+                        .padding(.top,14).disabled(sessionActive || account.busy || reconnect != nil)
                     }
                 Spacer(minLength:compact ? 12 : 30)
                 let d = min(orbSize,geo.size.width*0.46,geo.size.height*(compact ? 0.15 : 0.25))
-                SkydiveBloom(size:d,listening:live.streaming,
-                             visible:!setup && !settings && page == nil && !share && !authorize)
-                    .scaleEffect(reduceMotion ? 1 : (live.streaming ? 1.055 : (live.active || reconnect != nil ? 0.96 : 1)))
-                    .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:live.active || reconnect != nil)
+                SkydiveBloom(size:d,listening:live.streaming || grokLive.listening,
+                             visible:!setup && !settings && page == nil && !share && !authorize && !grokSetup)
+                    .scaleEffect(reduceMotion ? 1 : ((live.streaming || grokLive.listening) ? 1.055 : (sessionActive || reconnect != nil ? 0.96 : 1)))
+                    .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming || grokLive.listening)
+                    .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:sessionActive || reconnect != nil)
                 Text(title).font(.system(size:30,weight:.bold)).tracking(-0.9).padding(.top,compact ? 16 : 40)
                     .contentTransition(.opacity)
                     .animation(reduceMotion ? nil : .easeInOut(duration:0.2),value:title)
@@ -212,13 +232,14 @@ struct GlideHome: View {
                 Spacer(minLength:compact ? 16 : 40)
                 Button {
                     if let reconnect { reconnect.cancel() }
+                    else if grokLive.active { grokLive.stop() }
                     else if live.active { live.stop() }
                     else if account.busy { login?.cancel() }
                     else { beginSharing() }
                 } label: {
                     HStack(spacing:10) {
-                        if live.active { Image(systemName:"stop.fill") }
-                        else if reconnect == nil && !account.busy && account.signedIn && canStart {
+                        if sessionActive { Image(systemName:"stop.fill") }
+                        else if reconnect == nil && !account.busy && (grokSession || account.signedIn) && canStart {
                             Image(systemName:"waveform").font(.title3.weight(.semibold))
                         }
                         Text(actionTitle).font(.headline)
@@ -226,8 +247,8 @@ struct GlideHome: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal,20).padding(.vertical,15)
                     .frame(maxWidth:.infinity,minHeight:60)
-                    .background {
-                        Capsule().fill(LinearGradient(colors:live.active
+                            .background {
+                        Capsule().fill(LinearGradient(colors:sessionActive
                             ? [Color(red:0.85,green:0.17,blue:0.23),Color(red:0.72,green:0.08,blue:0.17)]
                             : [Color(red:0.07,green:0.42,blue:0.92),blue,Color(red:0.18,green:0.23,blue:0.78)],
                             startPoint:.topLeading,endPoint:.bottomTrailing))
@@ -236,15 +257,21 @@ struct GlideHome: View {
                     }
                     .contentShape(Capsule())
                 }.buttonStyle(.plain).frame(maxWidth:380)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.24),value:live.active)
-                if !account.busy && !account.signedIn {
-                    Button("Sign in with a code instead") { usingCode = true; authorize = true }
+                    .animation(reduceMotion ? nil : .easeInOut(duration:0.24),value:sessionActive)
+                if !account.busy && !grokSession && !account.signedIn {
+                    Button("Connect ChatGPT instead") { usingCode = false; authorize = true }
+                        .font(.subheadline).padding(.top,16)
+                } else if !account.busy && !account.signedIn && grokSession {
+                    Button("Change Grok key") { grokSetup = true }
                         .font(.subheadline).padding(.top,16)
                 }
-                if live.streaming {
+                if grokLive.listening {
+                    Label("Sharing screen and microphone with Grok",systemImage:"dot.radiowaves.left.and.right")
+                        .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
+                } else if live.streaming {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
-                } else if !live.active && account.signedIn && canStart && reconnect == nil {
+                } else if !sessionActive && (grokSession || account.signedIn) && canStart && reconnect == nil {
                     Text("Pause or stop anytime").font(.footnote).foregroundStyle(ink.opacity(0.67))
                         .padding(.top,18)
                 }
@@ -280,8 +307,8 @@ struct GlideHome: View {
             }.presentationDetents([.medium,.large])
         }
         .sheet(isPresented:$settings) {
-            SkydiveSettings(model:model,account:account,diagnostics:live.diagnostics)
-                .onDisappear { if !account.signedIn { problem = "" } }
+            SkydiveSettings(model:model,account:account,grok:grok,diagnostics:live.diagnostics)
+                .onDisappear { if !account.signedIn && !grok.hasKey { problem = "" } }
         }
         .sheet(isPresented:$setup) {
             NavigationStack {
@@ -319,13 +346,33 @@ struct GlideHome: View {
             Button("Start listening") { shareConsent = true; startSession() }
             Button("Cancel",role:.cancel) {}
         } message: {
-            Text("When you tap Start or run the Start Skydive shortcut, your screen and microphone, including visible notifications, will stream to OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
+            Text(grokSession
+                 ? "When you tap Start, your screen and microphone, including visible notifications, are sent to Grok. Sharing continues when you open another app until you tap Stop."
+                 : "When you tap Start or run the Start Skydive shortcut, your screen and microphone, including visible notifications, will stream to OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
+        }
+        .sheet(isPresented:$grokSetup) {
+            NavigationStack {
+                Form {
+                    Section {
+                        SecureField("xAI API key", text: $grok.draft)
+                        Button("Save key") {
+                            do { try grok.save(); grokSetup = false; problem = "" }
+                            catch { problem = error.localizedDescription }
+                        }
+                    } footer: {
+                        Text("The key stays in this iPhone’s Keychain. A Grok session sends your voice and screenshots to xAI.")
+                    }
+                }
+                .navigationTitle("Connect Grok")
+                .toolbar { Button("Cancel") { grokSetup = false } }
+            }
+            .presentationDetents([.medium])
         }
         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
         .onChange(of:phase) { _, phase in
-            if phase == .background { reconnect?.cancel(); live.background(true) }
-            if phase == .active { account.restoreIfNeeded(); live.background(false) }
-            model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
+            if phase == .background { reconnect?.cancel(); live.background(true); grokLive.background(true) }
+            if phase == .active { account.restoreIfNeeded(); live.background(false); grokLive.background(false) }
+            model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming || grokLive.listening)
             if phase == .active { handleShortcut() }
         }
     }
@@ -334,6 +381,7 @@ struct GlideHome: View {
 private struct SkydiveSettings: View {
     let model: ProbeModel
     let account: GlideAccount
+    @Bindable var grok: GrokAccount
     let diagnostics: GlideDiagnostics
     @Environment(\.dismiss) private var dismiss
     @AppStorage("skydive.shareConsent.v2") private var consent = false
@@ -415,6 +463,26 @@ private struct SkydiveSettings: View {
                     }
                 } footer: {
                     Text("Tests screen capture on this iPhone using the local VPN. No ChatGPT session starts.")
+                }
+                Section {
+                    if grok.hasKey {
+                        Button("Remove Grok key", role: .destructive) {
+                            do { try grok.clear(); consent = false }
+                            catch { logoutError = true }
+                        }
+                    } else {
+                        SecureField("xAI API key", text: $grok.draft)
+                        Button("Save Grok key") {
+                            do { try grok.save() }
+                            catch { screenCheck = error.localizedDescription }
+                        }
+                    }
+                } header: {
+                    Text("Grok")
+                } footer: {
+                    Text(grok.hasKey
+                         ? "Start session uses Grok. Voice and screenshots go to xAI."
+                         : "Paste an xAI API key to run voice control with Grok. ChatGPT remains available if you sign in and no Grok key is saved.")
                 }
                 if account.signedIn {
                     if consent {

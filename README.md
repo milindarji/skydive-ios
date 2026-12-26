@@ -14,20 +14,20 @@
 > **“Open Spotify and go to Your Library.”**<br>
 > **“Keep the music playing and open Calculator.”**
 
-Skydive lets you talk to your iPhone across apps. It shares the screen and microphone with OpenAI, then translates the assistant’s commands into taps, swipes, typing, and Home presses. Once you’ve installed and paired the app, you can unplug the Mac.
+Skydive lets you talk to your iPhone across apps. A Grok session sends your voice and screen to xAI. A ChatGPT session shares them with OpenAI. Either session turns the reply into taps, swipes, typing, and Home presses. Once you’ve installed and paired the app, you can unplug the Mac.
 
 > [!NOTE]
 > **Unofficial iOS client · v0.30.0 · Build 76**<br>
-> This independent project has no affiliation with or endorsement from OpenAI or Apple. It requires a ChatGPT account with Skydive access. The connection is experimental, and service changes can break sign-in or live sessions.
+> This independent project has no affiliation with or endorsement from OpenAI, xAI, or Apple. A Grok session needs an xAI API key. A ChatGPT session needs a ChatGPT account with Skydive access. The connection is experimental, and service changes can break sign-in or live sessions.
 
 ## First session
 
 | | On your iPhone |
 |:--:|:--|
-| **01** | **Connect ChatGPT.** Approve sign-in on OpenAI’s page. The app saves your session in the iPhone Keychain. |
+| **01** | **Connect Grok.** Tap **Connect Grok** and paste an xAI API key. The key stays in the iPhone Keychain. ChatGPT sign-in remains available when no Grok key is saved. |
 | **02** | **Set up phone control.** Keep Wi-Fi on and your phone upright. Allow Local Network access and the local VPN. If prompted, follow the pairing instructions below. |
-| **03** | **Start session.** Confirm sharing and allow the microphone. Wait for **Listening**, then say *“Open Calculator and tap seven.”* |
-| **04** | **Check the result.** Tap the Live Activity to return to Skydive. Choose **Pause** to take a break or **Stop session** to finish. |
+| **03** | **Start session.** Confirm sharing and allow the microphone. Wait for **Listening**, then say *“Open Calculator and tap seven.”* A Grok session sends that speech and the current screen to xAI, then taps, swipes, types, or presses Home. |
+| **04** | **Check the result.** Watch the screen while Grok works. Tap **Stop session** to finish. A ChatGPT session can also be paused from the Live Activity. |
 
 <details>
 <summary><strong>Pair this iPhone for the first time</strong></summary>
